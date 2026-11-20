@@ -30,6 +30,22 @@ class UnencodableValue(TrackerClientError, ValueError):
 
 
 @six.python_2_unicode_compatible
+class InvalidAttachmentName(TrackerClientError, ValueError):
+    """Attachment name is not a plain file name."""
+
+    name = None
+
+    def __init__(self, name):
+        self.name = name
+        super(InvalidAttachmentName, self).__init__(name)
+
+    def __str__(self):
+        return "Attachment name {name!r} is not a plain file name".format(
+            name=self.name,
+        )
+
+
+@six.python_2_unicode_compatible
 class TrackerRequestError(TrackerError, IOError):
     """Connection failure below HTTP layer."""
 

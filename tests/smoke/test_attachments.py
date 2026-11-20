@@ -1,5 +1,6 @@
 # coding: utf-8
 
+import os
 import string
 import random
 
@@ -8,6 +9,7 @@ from six.moves import range
 from mock import mock_open, patch
 
 from common.url import api_url
+from yandex_tracker_client.exceptions import InvalidAttachmentName
 
 
 @pytest.mark.parametrize('attachment_field', ['name', 'content', 'createdBy',
@@ -46,6 +48,38 @@ def test_attachments_download(net_mock, open_mock, fake_issue, attachments,
 
     handle = open_mock()
     handle.write.assert_called_with(attachment_content.encode())
+
+
+def test_attachments_download_path(net_mock, open_mock, attachments,
+                                   random_attachment_num):
+    attachment = attachments[random_attachment_num]
+    net_mock.get(attachment.content, text='content')
+
+    attachment.download_to('dummy_dir')
+
+    open_mock.assert_called_once_with(
+        os.path.join('dummy_dir', attachment.name), 'wb')
+
+
+@pytest.mark.parametrize('method', ['download_to', 'download_thumbnail_to'])
+@pytest.mark.parametrize('name', [
+    '', '.', '..', '/dummy-file.txt', '../dummy-file.txt',
+    'dummy_dir/dummy-file.txt',
+])
+def test_attachments_download_invalid_name(net_mock, open_mock,
+                                           mocked_fake_issue, fake_issue,
+                                           random_attachment_num, method,
+                                           name):
+    fake_attachment = dict(fake_issue.attachments[random_attachment_num],
+                           name=name, thumbnail='/dummy-thumbnail')
+    net_mock.get(api_url('/issues/{}/attachments/'.format(fake_issue.key)),
+                 json=[fake_attachment])
+    attachment = list(mocked_fake_issue.attachments)[0]
+
+    with pytest.raises(InvalidAttachmentName):
+        getattr(attachment, method)('dummy_dir')
+
+    open_mock.assert_not_called()
 
 
 def test_attachment_upload(net_mock, mocked_fake_issue, fake_issue,

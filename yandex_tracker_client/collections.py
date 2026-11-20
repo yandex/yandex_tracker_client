@@ -1091,17 +1091,26 @@ class Attachments(Collection):
     def read(self, attachment):
         return self._connection.stream(path=attachment.content)
 
+    @staticmethod
+    def _get_download_path(directory, name):
+        if name in ('', os.curdir, os.pardir) or os.path.basename(name) != name:
+            raise exceptions.InvalidAttachmentName(name)
+
+        return os.path.join(directory, name)
+
     @injected_method
     def download_to(self, attachment, directory):
         assert attachment.content is not None
-        with open(os.path.join(directory, attachment.name), 'wb') as dest:
+        path = self._get_download_path(directory, attachment.name)
+        with open(path, 'wb') as dest:
             for chunk in self._connection.stream(path=attachment.content):
                 dest.write(chunk)
 
     @injected_method
     def download_thumbnail_to(self, attachment, directory):
         assert attachment.thumbnail is not None
-        with open(os.path.join(directory, attachment.name), 'wb') as dest:
+        path = self._get_download_path(directory, attachment.name)
+        with open(path, 'wb') as dest:
             for chunk in self._connection.stream(path=attachment.thumbnail):
                 dest.write(chunk)
 
