@@ -5,7 +5,7 @@ class Config(object):
     DEBUG = False
 
     API_HOST = 'api.tracker.yandex.net'
-    API_VER = '2'
+    API_VER = '3'
 
     @property
     def api_protocol(self):

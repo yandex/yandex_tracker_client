@@ -47,6 +47,11 @@ class TrackerClient(object):
         self.comment_templates = self._get_collection(collections.CommentTemplates)
         self.filters = self._get_collection(collections.Filters)
         self.workflows = self._get_collection(collections.Workflows)
+        self.applications = self._get_collection(collections.Applications)
+        self.dashboards = self._get_collection(collections.Dashboards)
+        self.widgets = self._get_collection(collections.Widgets)
+        self.gaps = self._get_collection(collections.Gaps)
+        self.reports = self._get_collection(collections.Reports)
         # Entities
         self.project = self._get_collection(collections.Project)
         self.portfolio = self._get_collection(collections.Portfolio)
@@ -54,7 +59,13 @@ class TrackerClient(object):
 
     @property
     def myself(self):
-        return self._connection.get(path='/v2/myself')
+        return self._connection.get(path='/{}/myself'.format(self._connection.api_version))
+
+    def clear_search_scroll(self):
+        """Clear the cached search scroll (POST /system/search/scroll/_clear)."""
+        return self._connection.post(
+            path='/{}/system/search/scroll/_clear'.format(self._connection.api_version)
+        )
 
     def _get_collection(self, cls):
         if cls not in self._collections:

@@ -5,7 +5,9 @@ from common.url import api_url
 from yandex_tracker_client.exceptions import Forbidden, OutOfRetries, InvalidJSONResponse
 
 
-def test_retries(net_mock, connection):
+def test_retries(net_mock, connection, monkeypatch):
+    monkeypatch.setattr('yandex_tracker_client.connection.time.sleep',
+                        lambda seconds: None)
     url = api_url('/issues/{}'.format('DUMMY-123'))
     net_mock.get(
         url,
@@ -19,7 +21,9 @@ def test_retries(net_mock, connection):
     assert net_mock.call_count == 10 + 1
 
 
-def test_no_retries(net_mock, connection):
+def test_no_retries(net_mock, connection, monkeypatch):
+    monkeypatch.setattr('yandex_tracker_client.connection.time.sleep',
+                        lambda seconds: None)
     url = api_url('/issues/{}'.format('DUMMY-123'))
     net_mock.get(
         url,

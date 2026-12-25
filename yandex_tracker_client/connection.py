@@ -1,8 +1,10 @@
 # coding: utf-8
 
+import calendar
 import json
 import logging
 import time
+from email.utils import parsedate_tz
 
 import requests
 
@@ -19,7 +21,7 @@ from six.moves import range
 
 from . import exceptions
 from .objects import Reference, Resource, PaginatedList, SeekablePaginatedList
-from .settings import VERSION_V2
+from .settings import VERSION_V3
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +46,8 @@ class Connection(object):
                  retries_delay_multiplier=1,
                  retries_delay_upper_limit=0,
                  headers=None,
-                 api_version=VERSION_V2,
+                 api_version=VERSION_V3,
+                 language=None,
                  verify=True,
                  cloud_org_id=None,
                  iam_token=None,
@@ -61,7 +64,7 @@ class Connection(object):
         self.session.headers['Content-Type'] = 'application/json'
 
         if cloud_org_id:
-            if cloud_org_id and org_id:
+            if org_id:
                 raise exceptions.TrackerClientError("Use either org_id or cloud_org_id to specify organization")
             self.session.headers['X-Cloud-Org-Id'] = cloud_org_id
 
@@ -72,6 +75,9 @@ class Connection(object):
             if not cloud_org_id:
                 raise exceptions.TrackerClientError("IAM token works only with cloud organizations. Use cloud_org_id to specify org id.")
             self.session.headers['Authorization'] = 'Bearer ' + iam_token
+
+        if language:
+            self.session.headers['Accept-Language'] = language
 
         # Check validity headers for requests >= 2.11
         for header in self.session.headers.items():
@@ -165,11 +171,16 @@ class Connection(object):
         for retry in range(iterations):
             try:
                 response = self.session.request(**kwargs)
-            except Exception as e:
+            except requests.exceptions.RequestException as e:
                 exception = e
             else:
                 exception = None
-                if 500 <= response.status_code < 600 or response.status_code in {429, 409} and retry_delay > 0:
+                retryable = (
+                    500 <= response.status_code < 600
+                    or response.status_code == 429
+                    or (response.status_code == 409 and retry_delay > 0)
+                )
+                if retryable:
                     logger.warning(
                         "Request failed with status %d, retrying (%d)...",
                         response.status_code, retry
@@ -178,8 +189,19 @@ class Connection(object):
                 else:
                     break
 
-            if retry_delay > 0:
-                time.sleep(retry_delay)
+            delay = retry_delay
+            if response is not None:
+                if response.status_code == 429:
+                    retry_after = self._retry_after(response, limit)
+                    if retry_after is not None:
+                        delay = max(delay, retry_after)
+                elif 500 <= response.status_code < 600 and delay == 0:
+                    # A small default backoff avoids hammering a failing server.
+                    delay = min(0.1 * (2 ** retry), 2.0)
+                    if 0 < limit:
+                        delay = min(delay, limit)
+            if delay > 0 and retry < iterations - 1:
+                time.sleep(delay)
 
             if multiplier > 1:
                 retry_delay *= multiplier
@@ -198,6 +220,23 @@ class Connection(object):
             )
             raise exc_class(response)
         return response
+
+    @staticmethod
+    def _retry_after(response, limit=0):
+        value = response.headers.get('Retry-After')
+        if value is None:
+            return None
+        try:
+            delay = float(value)
+        except (TypeError, ValueError):
+            # RFC 7231 also allows an HTTP-date in GMT.
+            parsed = parsedate_tz(value)
+            if parsed is None:
+                return None
+            delay = calendar.timegm(parsed[:9]) - time.time()
+        if delay < 0:
+            return None
+        return min(delay, limit) if 0 < limit else delay
 
     def _log_error(self, level, response):
         try:

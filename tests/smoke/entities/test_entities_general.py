@@ -32,7 +32,7 @@ def test_entity_not_found(net_mock, client, entity_type):
         api_url('/entities/{entity_type}/{idx}'.format(entity_type=entity_type, idx='1703')),
         status_code=404)
     with pytest.raises(exceptions.NotFound):
-        entity = getattr(client, entity_type)['1703']
+        getattr(client, entity_type)['1703']
 
 
 def test_create_entity(net_mock, client, fake_entity):
@@ -84,7 +84,7 @@ def test_entity_get_event_history(net_mock, client, mocked_fake_entity, fake_ent
 
 
 def test_import_entity(net_mock, client, fake_entity):
-    import_path = '/v2/entities/{entity_type}/_import'.format(entity_type=fake_entity.entity_type)
+    import_path = '/v3/entities/{entity_type}/_import'.format(entity_type=fake_entity.entity_type)
     net_mock.post(api_url('/entities/{entity_type}/_import'.format(entity_type=fake_entity.entity_type)),
                   json=fake_entity.json)
 

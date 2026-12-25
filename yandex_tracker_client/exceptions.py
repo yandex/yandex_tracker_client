@@ -131,6 +131,10 @@ class BadRequest(TrackerServerError):
     pass
 
 
+class Unauthorized(TrackerServerError):
+    pass
+
+
 class Forbidden(TrackerServerError):
     pass
 
@@ -151,16 +155,27 @@ class UnprocessableEntity(TrackerServerError):
     pass
 
 
+class Locked(TrackerServerError):
+    pass
+
+
 class PreconditionRequired(TrackerServerError):
+    pass
+
+
+class TooManyRequests(TrackerServerError):
     pass
 
 
 STATUS_CODES = {
     400: BadRequest,
+    401: Unauthorized,
     403: Forbidden,
     404: NotFound,
     409: Conflict,
     412: PreconditionFailed,
     422: UnprocessableEntity,
+    423: Locked,
     428: PreconditionRequired,
+    429: TooManyRequests,
 }

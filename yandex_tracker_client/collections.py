@@ -9,9 +9,10 @@ import uuid
 
 from six import iteritems, with_metaclass, string_types
 from six.moves import range
+from six.moves.urllib.parse import quote
 
 from . import exceptions
-from .settings import VERSION_V2
+from .settings import VERSION_V3
 from .uriutils import Matcher
 
 logger = logging.getLogger(__name__)
@@ -111,14 +112,19 @@ class Collection(with_metaclass(CollectionMeta, object)):
     def local_fields(self):
         return {}
 
-    def _execute_request(self, method, path, params=None, data=None, files=None, **kwargs):
+    def _execute_request(self, method, path, params=None, data=None, files=None,
+                         query_params=None, **kwargs):
         url_params, header_params, params = self._extract_params(params)
+        if query_params:
+            # Explicit query parameters bypass URL-slot extraction (e.g. an
+            # ``id`` cursor on a collection whose path has an ``{id}`` slot).
+            params.update(query_params)
         path = path.format(**url_params)
         return method(path=path, params=params, headers=header_params, data=data, files=files, **kwargs)
 
     def _extract_params(self, params=None):
         params = params or {}
-        url_params = {'api_version': getattr(self._connection, 'api_version', VERSION_V2)}
+        url_params = {'api_version': getattr(self._connection, 'api_version', VERSION_V3)}
         header_params = {}
         get_params = {}
 
@@ -245,6 +251,7 @@ class ImportCollectionMixin(object):
 
 class Unknown(Collection):
     path = None
+    url_slots = set()
     fields = {}
     _priority = -1
 
@@ -252,6 +259,7 @@ class Unknown(Collection):
 class Users(Collection):
     """Extra get params = expand, localized"""
     path = '/{api_version}/users/{id}'
+    relative_path = '/{api_version}/users/_relative'
     fields = {
         'self': None,
         'uid': None,
@@ -264,6 +272,21 @@ class Users(Collection):
         'office': None,
     }
 
+    def get_relative(self, per_page=None, id=None, expand=None, **params):
+        """GET /users/_relative — cursor pagination by user uid."""
+        request_params = dict(params)
+        if per_page is not None:
+            request_params['perPage'] = per_page
+        if id is not None:
+            request_params['id'] = id
+        if expand is not None:
+            request_params['expand'] = expand
+        return self._execute_request(
+            self._connection.get,
+            path=self.relative_path,
+            query_params=request_params,
+        )
+
     @injected_property
     def settings(self, user):
         return self._execute_request(
@@ -272,7 +295,61 @@ class Users(Collection):
         )
 
 
-class IssueTypes(Collection):
+class VersionedCollection(Collection):
+    """Collection whose updates send ``version`` as a query parameter."""
+
+    _update_method = 'patch'
+
+    @injected_method
+    def update(self, obj, params=None, **kwargs):
+        if kwargs:
+            kwargs = obj.process_kwargs(kwargs)
+            params = dict(params or {})
+            if obj._version is not None and 'version' not in params:
+                params['version'] = obj._version
+            result = self._execute_request(
+                getattr(self._connection, self._update_method),
+                path=obj._path,
+                params=params,
+                data=kwargs,
+            )
+        else:
+            result = self._execute_request(
+                self._connection.get,
+                path=obj._path,
+                params=params,
+            )
+        obj.__dict__ = result.__dict__
+        return obj
+
+
+class AdminCollection(VersionedCollection):
+    """Reference entities managed under /{api_version}/<resource>.
+
+    Create and list use the collection URL without an id (see admin/* API docs).
+    """
+
+    @property
+    def list_path(self):
+        return self.path.replace('/{id}', '')
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=self.list_path,
+            params=params,
+            data=kwargs,
+        )
+
+
+class IssueTypes(AdminCollection):
     """Extra get params = localized"""
     path = '/{api_version}/issuetypes/{id}'
     fields = {
@@ -285,7 +362,7 @@ class IssueTypes(Collection):
     }
 
 
-class Priorities(Collection):
+class Priorities(AdminCollection):
     """Extra get params = localized"""
     path = '/{api_version}/priorities/{id}'
     fields = {
@@ -314,7 +391,7 @@ class Groups(Collection):
     }
 
 
-class Statuses(Collection):
+class Statuses(AdminCollection):
     """Extra get params = localized"""
     path = '/{api_version}/statuses/{id}'
     fields = {
@@ -328,7 +405,7 @@ class Statuses(Collection):
     }
 
 
-class Resolutions(Collection):
+class Resolutions(AdminCollection):
     """Extra get params = localized"""
     path = '/{api_version}/resolutions/{id}'
     fields = {
@@ -377,17 +454,31 @@ class Components(Collection):
     }
 
     @injected_property
-    def permissions(self, project):
+    def permissions(self, resource):
         return self._execute_request(
             self._connection.get,
-            path=project._path + '/permissions',
+            path=resource._path + '/permissions',
         )
 
     @injected_property
-    def access(self, project):
+    def access(self, resource):
         return self._execute_request(
             self._connection.get,
-            path=project._path + '/access',
+            path=resource._path + '/access',
+        )
+
+    @injected_method
+    def user_permissions(self, component, user_id):
+        return self._execute_request(
+            self._connection.get,
+            path=component._path + '/permissions/users/{}'.format(user_id),
+        )
+
+    @injected_method
+    def group_permissions(self, component, group_id):
+        return self._execute_request(
+            self._connection.get,
+            path=component._path + '/permissions/groups/{}'.format(group_id),
         )
 
 
@@ -476,6 +567,7 @@ class Issues(ImportCollectionMixin, Collection):
     path = '/{api_version}/issues/{id}'
     search_path = '/{api_version}/issues/_search'
     count_search_path = '/{api_version}/issues/_count'
+    suggest_path = '/{api_version}/issues/_suggest'
     import_path = '/{api_version}/issues/_import'
     unique_path = '/{api_version}/issues/_findByUnique'
     has_local_fields = True
@@ -534,11 +626,16 @@ class Issues(ImportCollectionMixin, Collection):
         return super(Issues, self).update(obj, params=params, **kwargs)
 
     def find(self, query=None, per_page=None, keys=None, filter=None, filter_id=None, order=None,
-             count_only=False, **kwargs):
+             count_only=False, one_page=False, page=None, **kwargs):
         """
         Parameters 'orderBy' and 'orderAsc' are deprecated in this method.
         Instead use the parameter 'order' in the form of the fields list
-        like in Django: ['field1', '-field2', '+field3']
+        like in Django: ['field1', '-field2', '+field3'].
+
+        By default the returned SeekablePaginatedList iterates over all pages
+        (subject to the API's 10K item limit). Pass ``one_page=True`` to fetch
+        only a single page (optionally with ``page`` and ``per_page``), avoiding
+        automatic iteration and rate-limit errors (github issue #18).
         """
         data = {
             'filter': filter,
@@ -553,11 +650,40 @@ class Issues(ImportCollectionMixin, Collection):
             ),
         }
         path = self.count_search_path if count_only else self.search_path
-        return self._execute_request(
+        params = dict(kwargs, perPage=per_page)
+        if page is not None:
+            params['page'] = page
+        result = self._execute_request(
             self._connection.post,
             path=path,
-            params=dict(kwargs, perPage=per_page),
+            params=params,
             data=data,
+        )
+        if one_page and hasattr(result, '_one_page'):
+            result._one_page = True
+        return result
+
+    def suggest(self, input, **kwargs):
+        params = dict(kwargs)
+        params['input'] = input
+        return self._execute_request(
+            self._connection.get,
+            path=self.suggest_path,
+            params=params,
+        )
+
+    @injected_method
+    def link_list(self, issue, page=None, per_page=None, **kwargs):
+        """Paginated list of issue links (POST /issues/{id}/links/_list)."""
+        params = dict(kwargs)
+        if page is not None:
+            params['page'] = page
+        if per_page is not None:
+            params['perPage'] = per_page
+        return self._execute_request(
+            self._connection.post,
+            path=issue._path + '/links/_list',
+            params=params,
         )
 
     @injected_method
@@ -567,6 +693,10 @@ class Issues(ImportCollectionMixin, Collection):
             target_url=target_url,
             rel=relation,
         )
+
+    @injected_property
+    def remote_links(self, issue):
+        return self._associated(IssueRemoteLinks, issue=issue.key)
 
     @injected_method
     def add_link(self, issue, relation, target_issue, params=None):
@@ -670,6 +800,7 @@ class Issues(ImportCollectionMixin, Collection):
 class Queues(Collection):
     """Extra get params = expand, fields, localized"""
     path = '/{api_version}/queues/{id}'
+    search_path = '/{api_version}/queues/_search'
     fields = {
         'id': None,
         'self': None,
@@ -685,6 +816,15 @@ class Queues(Collection):
         'teamUsers': [],
         'teamGroups': [],
     }
+
+    def find(self, params=None, **data):
+        """POST /queues/_search — filter queues by body criteria."""
+        return self._execute_request(
+            self._connection.post,
+            path=self.search_path,
+            params=params,
+            data=data or None,
+        )
 
     @injected_property
     def components(self, queue):
@@ -794,6 +934,71 @@ class Queues(Collection):
             path=queue._path + '/checkPermissions/{}'.format(permission_code),
         )
 
+    @injected_method
+    def restore(self, queue):
+        return self._execute_request(
+            self._connection.post,
+            path=queue._path + '/_restore',
+        )
+
+    @injected_method
+    def remove_tag(self, queue, tag):
+        return self._execute_request(
+            self._connection.post,
+            path=queue._path + '/tags/_remove',
+            data={'tag': tag},
+        )
+
+    @injected_method
+    def user_permissions(self, queue, user_id):
+        return self._execute_request(
+            self._connection.get,
+            path=queue._path + '/permissions/users/{}'.format(user_id),
+        )
+
+    @injected_method
+    def group_permissions(self, queue, group_id):
+        return self._execute_request(
+            self._connection.get,
+            path=queue._path + '/permissions/groups/{}'.format(group_id),
+        )
+
+    @injected_method
+    def validate_fetch_mail(self, queue, alias_id=None, **data):
+        params = {'aliasId': alias_id} if alias_id is not None else None
+        return self._execute_request(
+            self._connection.post,
+            path=queue._path + '/separator/validateFetchMail',
+            params=params,
+            data=data or None,
+        )
+
+    @injected_method
+    def validate_send_mail(self, queue, alias_id=None, **data):
+        params = {'aliasId': alias_id} if alias_id is not None else None
+        return self._execute_request(
+            self._connection.post,
+            path=queue._path + '/separator/validateSendMail',
+            params=params,
+            data=data or None,
+        )
+
+    @injected_method
+    def autoaction_logs(self, queue, autoaction_id, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=queue._path + '/autoactions/{}/logs'.format(autoaction_id),
+            params=params,
+        )
+
+    @injected_method
+    def trigger_logs(self, queue, trigger_id, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=queue._path + '/triggers/{}/webhooks/log'.format(trigger_id),
+            params=params,
+        )
+
     @injected_property
     def local_fields(self, queue):
         return self._execute_request(
@@ -823,6 +1028,18 @@ class Queues(Collection):
             @property
             def local_fields(self):
                 return self._parent._associated(QueueLocalFields, queue=self._queue.key)
+
+            @property
+            def mail_aliases(self):
+                return self._parent._associated(QueueMailAliases, queue=self._queue.key)
+
+            @property
+            def tags(self):
+                return self._parent._associated(QueueTags, queue=self._queue.key)
+
+            @property
+            def fields(self):
+                return self._parent._associated(QueueFields, queue=self._queue.key)
 
         return CollectionAccessor(self, queue)
 
@@ -886,6 +1103,53 @@ class QueueLocalFields(Collection):
             params=dict(params or {}, id=key),
             data=kwargs,
         )
+
+
+class QueueMailAliases(Collection):
+    path = '/{api_version}/queues/{queue}/separator/aliases/{id}'
+    list_path = '/{api_version}/queues/{queue}/separator/aliases'
+    fields = {
+        'id': None,
+        'self': None,
+        'address': None,
+        'allowExternal': None,
+        'directMailServers': None,
+    }
+    _priority = 1
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=kwargs.pop('_create_path', self.list_path),
+            params=params,
+            data=kwargs,
+        )
+
+
+class QueueTags(Collection):
+    path = '/{api_version}/queues/{queue}/tags'
+    fields = {}
+    _priority = 1
+
+    def remove(self, tag):
+        return self._execute_request(
+            self._connection.post,
+            path=self.path + '/_remove',
+            data={'tag': tag},
+        )
+
+
+class QueueFields(Collection):
+    path = '/{api_version}/queues/{queue}/fields'
+    fields = {}
+    _priority = 1
 
 
 class AutoActions(Collection):
@@ -1031,6 +1295,51 @@ class IssueLinks(ImportCollectionMixin, Collection):
         )
 
 
+class IssueRemoteLinks(Collection):
+    """External (application) links of an issue.
+
+    Unlike the legacy LINK request used by ``Issues.add_remotelink``, this
+    collection addresses ``POST/GET/DELETE /v3/issues/{issue}/remotelinks``.
+    """
+    path = '/{api_version}/issues/{issue}/remotelinks/{id}'
+    list_path = '/{api_version}/issues/{issue}/remotelinks'
+    fields = Links.fields
+    _priority = 1
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=kwargs.pop('_create_path', self.list_path),
+            params=params,
+            data=kwargs,
+        )
+
+
+class Applications(Collection):
+    path = '/{api_version}/applications/{id}'
+    list_path = '/{api_version}/applications'
+    fields = {
+        'id': None,
+        'self': None,
+        'type': None,
+        'name': None,
+    }
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+
 class Attachments(Collection):
     path = '/{api_version}/attachments/{id}'
     fields = {
@@ -1118,7 +1427,43 @@ class Attachments(Collection):
 class IssueAttachments(ImportCollectionMixin, Attachments):
     path = '/{api_version}/issues/{issue}/attachments/{id}'
     import_path = '/{api_version}/issues/{issue}/attachments/_import'
+    thumbnails_path = '/{api_version}/issues/{issue}/thumbnails/{id}'
+    download_path = '/{api_version}/issues/{issue}/attachments/{id}/{name}'
     fields = Attachments.fields
+
+    def _format_issue_path(self, path, attachment, name=None):
+        # A Resource's _collection is created from its `self` URL without the
+        # parent accessor's _vars, so derive the issue key from the path.
+        parts = attachment._path.strip('/').split('/')
+        idx = parts.index('issues')
+        issue = self._vars.get('issue') or parts[idx + 1]
+        attachment_id = attachment.id or parts[idx + 3]
+        kwargs = {
+            'api_version': self._connection.api_version,
+            'issue': issue,
+            'id': attachment_id,
+        }
+        if name is not None:
+            kwargs['name'] = quote(str(name).encode('utf-8'))
+        return path.format(**kwargs)
+
+    @injected_method
+    def get_preview(self, attachment, directory):
+        """Download an attachment thumbnail via /issues/{issue}/thumbnails/{id}."""
+        dest_path = self._get_download_path(directory, attachment.name)
+        path = self._format_issue_path(self.thumbnails_path, attachment)
+        with open(dest_path, 'wb') as dest:
+            for chunk in self._connection.stream(path=path):
+                dest.write(chunk)
+
+    @injected_method
+    def read_by_name(self, attachment):
+        """Stream attachment content by explicit name (/attachments/{id}/{name})."""
+        assert attachment.name is not None
+        path = self._format_issue_path(
+            self.download_path, attachment, attachment.name
+        )
+        return self._connection.stream(path=path)
 
 
 class Screens(Collection):
@@ -1283,6 +1628,20 @@ class Sprints(Collection):
         'endDateTime': None,
     }
 
+    @injected_method
+    def archive(self, sprint):
+        return self._execute_request(
+            self._connection.post,
+            path=sprint._path + '/_archive',
+        )
+
+    @injected_method
+    def start(self, sprint):
+        return self._execute_request(
+            self._connection.post,
+            path=sprint._path + '/_start',
+        )
+
 
 class BoardSprints(Sprints):
     path = '/{api_version}/boards/{board}/sprints/'
@@ -1318,10 +1677,41 @@ class Workflows(Collection):
         'initialAction': None,
     }
 
+    @injected_method
+    def copy(self, workflow, queue, params=None):
+        request_params = dict(params or {})
+        request_params['queue'] = queue
+        return self._execute_request(
+            self._connection.post,
+            path=workflow._path + '/_copy',
+            params=request_params,
+        )
 
-class Projects(Collection):
+    @injected_method
+    def create_action(self, workflow, status, version=None, **data):
+        params = {'version': version} if version is not None else None
+        return self._execute_request(
+            self._connection.post,
+            path=workflow._path + '/steps/{}/actions'.format(status),
+            params=params,
+            data=data,
+        )
+
+    @injected_method
+    def update_action(self, workflow, status, action_id, version=None, **data):
+        params = {'version': version} if version is not None else None
+        return self._execute_request(
+            self._connection.patch,
+            path=workflow._path + '/steps/{}/actions/{}'.format(status, action_id),
+            params=params,
+            data=data,
+        )
+
+
+class Projects(VersionedCollection):
     """Extra get params = expand, localized"""
     path = '/{api_version}/projects/{id}'
+    _update_method = 'put'
     fields = {
         'id': None,
         'self': None,
@@ -1353,6 +1743,13 @@ class Projects(Collection):
             path=project._path + '/access',
         )
 
+    @injected_property
+    def queues(self, project):
+        return self._execute_request(
+            self._connection.get,
+            path=project._path + '/queues',
+        )
+
 
 class MailLists(Collection):
     path = '/{api_version}/maillists/{id}'
@@ -1369,6 +1766,7 @@ class MailLists(Collection):
 class Boards(Collection):
     """Extra get params = localized"""
     path = '/{api_version}/boards/{id}'
+    create_path = '/{api_version}/liveBoards'
     fields = {
         'id': None,
         'self': None,
@@ -1385,6 +1783,24 @@ class Boards(Collection):
     }
 
     suggest_path = '/{api_version}/boards/_suggest'
+    paginate_path = '/{api_version}/boards/_paginate'
+
+    def get_all_paginate(self, **params):
+        """Get boards with cursor pagination (GET /boards/_paginate)."""
+        return self._execute_request(
+            self._connection.get,
+            path=self.paginate_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        """Create a board (POST /liveBoards)."""
+        return self._execute_request(
+            self._connection.post,
+            path=self.create_path,
+            params=params,
+            data=kwargs,
+        )
 
     @injected_property
     def columns(self, board):
@@ -1570,16 +1986,26 @@ class BulkChange(Collection):
         )
 
     @injected_method
-    def wait(self, bulkchange, interval=1.0):
+    def wait(self, bulkchange, interval=1.0, timeout=None):
+        """Poll a bulk change until its status is COMPLETE or FAILED.
+
+        ``timeout`` optionally bounds the polling time in seconds.
+        """
+        deadline = None if timeout is None else time.time() + timeout
         for _ in range(10):
             try:
                 bulkchange = self[bulkchange.id]
+                break
             except exceptions.NotFound:
                 logger.warning(
                     'Not found bulkchange with id: "{}", retrying'.format(bulkchange.id)
                 )
                 time.sleep(interval)
         while bulkchange.status not in ('COMPLETE', 'FAILED'):
+            if deadline is not None and time.time() >= deadline:
+                raise exceptions.TrackerError(
+                    'Timed out waiting for bulkchange "{}"'.format(bulkchange.id)
+                )
             time.sleep(interval)
             bulkchange = self[bulkchange.id]
         return bulkchange
@@ -1714,13 +2140,26 @@ class LocalFields(Collection):
 
 class EntityComments(Collection):
     path = '/{api_version}/entities/{entity}/{idx}/comments/{id}'
+    list_path = '/{api_version}/entities/{entity}/{idx}/comments'
     fields = IssueComments.fields
 
     _priority = 1
 
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
     def create(self, params=None, **kwargs):
         _upload_attachments(self, kwargs)
-        return super(EntityComments, self).create(params=params, **kwargs)
+        return self._execute_request(
+            self._connection.post,
+            path=kwargs.pop('_create_path', self.list_path),
+            params=params,
+            data=kwargs,
+        )
 
     @injected_method
     def update(self, obj, **kwargs):
@@ -1802,6 +2241,13 @@ class EntityAttachments(Collection):
 
     def update(self):
         raise NotImplementedError
+
+
+class EntityLink(Collection):
+    """Individual entity link URL (used for injected delete on link resources)."""
+    path = '/{api_version}/entities/{entity}/{idx}/links/{id}'
+    fields = Links.fields
+    _priority = 2
 
 
 class EntityLinks(Collection):
@@ -1929,6 +2375,61 @@ class Entity(ImportCollectionMixin, Collection):
             data=data,
         )
 
+    @staticmethod
+    def _extract_field_items(value, field_name):
+        # Non-default entity attributes are returned nested under "fields".
+        fields = value.get('fields')
+        if isinstance(fields, dict) and field_name in fields:
+            return fields[field_name] or []
+        if field_name in value:
+            return value[field_name] or []
+        return None
+
+    def _update_entity_field(self, entity, field_name, value, params=None):
+        # The entities API expects field mutations wrapped in a "fields" object
+        # (unlike the top-level body used by the generic entity update).
+        params = dict(params or {})
+        params.setdefault('fields', field_name)
+        result = self._execute_request(
+            self._connection.patch,
+            path=entity._path,
+            params=params,
+            data={'fields': {field_name: value}},
+            version=entity._version,
+        )
+        entity.__dict__ = result.__dict__
+        return entity
+
+    @injected_property
+    def metrics(self, entity):
+        """Entity metrics (``metricItems``) as a list of dicts, fetched on demand."""
+        items = self._extract_field_items(entity._value, 'metricItems')
+        if items is not None:
+            return items
+        refreshed = self._execute_request(
+            self._connection.get,
+            path=entity._path,
+            params={'fields': 'metricItems'},
+        )
+        return self._extract_field_items(refreshed._value, 'metricItems') or []
+
+    @injected_method
+    def add_metric(self, entity, text, url, params=None):
+        """Add a metric {'text', 'url'} via the ``add`` operator."""
+        return self._update_entity_field(
+            entity, 'metricItems', {'add': {'text': text, 'url': url}}, params
+        )
+
+    @injected_method
+    def set_metrics(self, entity, items, params=None):
+        """Replace the whole metric list with ``items``."""
+        return self._update_entity_field(entity, 'metricItems', items, params)
+
+    @injected_method
+    def clear_metrics(self, entity, params=None):
+        """Delete all metrics of the entity (``metricItems = null``)."""
+        return self._update_entity_field(entity, 'metricItems', None, params)
+
 
 class Project(Entity):
     entity = 'project'
@@ -2000,29 +2501,11 @@ class Goal(Entity):
         return out
 
     def _update_key_results(self, goal, value, params=None):
-        # The entities API expects key result mutations wrapped in a "fields"
-        # object (unlike the top-level body used by the generic entity update).
-        params = dict(params or {})
-        params.setdefault('fields', 'keyResultItems')
-        result = self._execute_request(
-            self._connection.patch,
-            path=goal._path,
-            params=params,
-            data={'fields': {'keyResultItems': value}},
-            version=goal._version,
-        )
-        goal.__dict__ = result.__dict__
-        return goal
+        return self._update_entity_field(goal, 'keyResultItems', value, params)
 
     @staticmethod
     def _extract_key_results(value):
-        # Non-default entity attributes are returned nested under "fields".
-        fields = value.get('fields')
-        if isinstance(fields, dict) and 'keyResultItems' in fields:
-            return fields['keyResultItems'] or []
-        if 'keyResultItems' in value:
-            return value['keyResultItems'] or []
-        return None
+        return Entity._extract_field_items(value, 'keyResultItems')
 
     @injected_property
     def key_results(self, goal):
@@ -2077,3 +2560,211 @@ class Goal(Entity):
     def clear_key_results(self, goal, params=None):
         """Delete all key results of the goal (``keyResultItems = null``)."""
         return self._update_key_results(goal, None, params)
+
+
+class Dashboards(VersionedCollection):
+    """Dashboards (``/v3/dashboards``)."""
+    path = '/{api_version}/dashboards/{id}'
+    list_path = '/{api_version}/dashboards'
+    search_path = '/{api_version}/dashboards/_search'
+    fields = {
+        'id': None,
+        'self': None,
+        'version': None,
+        'name': None,
+        'layout': None,
+        'widgets': [],
+    }
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=self.list_path,
+            params=params,
+            data=kwargs,
+        )
+
+    def search(self, params=None, per_page=None, cursor=None, **data):
+        """POST /dashboards/_search; cursor pagination uses ``id``/``perPage``."""
+        request_params = dict(params or {})
+        if per_page is not None:
+            request_params['perPage'] = per_page
+        if cursor is not None:
+            request_params['id'] = cursor
+        return self._execute_request(
+            self._connection.post,
+            path=self.search_path,
+            query_params=request_params,
+            data=data or None,
+        )
+
+    @injected_method
+    def copy(self, dashboard, params=None, **data):
+        return self._execute_request(
+            self._connection.post,
+            path=dashboard._path + '/_copy',
+            params=params,
+            data=data or None,
+        )
+
+    @injected_property
+    def permissions(self, dashboard):
+        return self._execute_request(
+            self._connection.get,
+            path=dashboard._path + '/permissions',
+        )
+
+    @injected_method
+    def update_permissions(self, dashboard, data, version=None, params=None):
+        request_params = dict(params or {})
+        if version is not None:
+            request_params['version'] = version
+        return self._execute_request(
+            self._connection.patch,
+            path=dashboard._path + '/permissions',
+            params=request_params,
+            data=data,
+        )
+
+    @injected_property
+    def collection(self, dashboard):
+        class DashboardAccessor(object):
+            def __init__(self, parent, dashboard):
+                self._parent = parent
+                self._dashboard = dashboard
+
+            @property
+            def widgets(self):
+                return self._parent._associated(
+                    DashboardWidgets, dashboard=self._dashboard.id
+                )
+
+        return DashboardAccessor(self, dashboard)
+
+
+class DashboardWidgets(ImportCollectionMixin, VersionedCollection):
+    """Widgets belonging to a dashboard (``/v3/dashboards/{dashboard}/widgets``)."""
+    path = '/{api_version}/dashboards/{dashboard}/widgets/{id}'
+    list_path = '/{api_version}/dashboards/{dashboard}/widgets'
+    import_path = '/{api_version}/dashboards/{dashboard}/widgets/_import'
+    fields = {
+        'id': None,
+        'self': None,
+        'version': None,
+        'type': None,
+        'dashboard': None,
+        'coords': None,
+        'description': None,
+    }
+    _priority = 1
+
+    def get_all(self, **params):
+        return self._execute_request(
+            self._connection.get,
+            path=self.list_path,
+            params=params,
+        )
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=kwargs.pop('_create_path', self.list_path),
+            params=params,
+            data=kwargs,
+        )
+
+
+class Widgets(VersionedCollection):
+    """Individual widgets (``/v3/widgets/{id}``)."""
+    path = '/{api_version}/widgets/{id}'
+    fields = DashboardWidgets.fields
+
+
+class Gaps(Collection):
+    """Employee absences (``/v3/gaps``)."""
+    path = '/{api_version}/gaps'
+    search_path = '/{api_version}/gaps/_search'
+    fields = {
+        'id': None,
+        'user': None,
+        'workflow': None,
+        'from': None,
+        'to': None,
+    }
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=self.path,
+            params=params,
+            data=kwargs,
+        )
+
+    def search(self, params=None, page=None, per_page=None, **data):
+        request_params = dict(params or {})
+        if page is not None:
+            request_params['page'] = page
+        if per_page is not None:
+            request_params['perPage'] = per_page
+        return self._execute_request(
+            self._connection.post,
+            path=self.search_path,
+            params=request_params,
+            data=data or None,
+        )
+
+    def delete(self, gap_ids, params=None):
+        request_params = dict(params or {})
+        if isinstance(gap_ids, (list, tuple, set)):
+            gap_ids = ','.join(str(gap_id) for gap_id in gap_ids)
+        request_params['gapIds'] = gap_ids
+        return self._execute_request(
+            self._connection.delete,
+            path=self.path,
+            params=request_params,
+        )
+
+
+class Reports(Collection):
+    """Issue export reports (``/v3/entities/report``)."""
+    path = '/{api_version}/entities/report/{id}'
+    list_path = '/{api_version}/entities/report/'
+    search_path = '/{api_version}/entities/report/_search'
+    fields = {
+        'id': None,
+        'self': None,
+        'createdBy': None,
+        'createdAt': None,
+        'status': None,
+        'file': None,
+        'parameters': None,
+    }
+    _priority = 1
+
+    def create(self, params=None, **kwargs):
+        return self._execute_request(
+            self._connection.post,
+            path=self.list_path,
+            params=params,
+            data=kwargs,
+        )
+
+    def search(self, params=None, page=None, per_page=None, **data):
+        request_params = dict(params or {})
+        if page is not None:
+            request_params['page'] = page
+        if per_page is not None:
+            request_params['perPage'] = per_page
+        return self._execute_request(
+            self._connection.post,
+            path=self.search_path,
+            params=request_params,
+            data=data or None,
+        )

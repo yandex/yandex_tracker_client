@@ -1,0 +1,52 @@
+name: tests
+
+on: [push, pull_request]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - python: '2.7'
+            image: python:2.7-slim
+            deps: >-
+              pytest==4.6.2 requests-mock==0.6.0 mock==1.0.1
+              requests==2.27.1 six==1.16.0
+            extra: ''
+          - python: '3.5'
+            image: python:3.5-slim
+            deps: >-
+              pytest==4.6.2 requests-mock==0.6.0 mock==1.0.1
+              requests==2.25.1 six==1.16.0
+            extra: ''
+          - python: '3.14'
+            image: python:3.14-slim
+            deps: >-
+              pytest pytest-cov requests six requests-mock mock
+            extra: --cov=yandex_tracker_client --cov-fail-under=90
+    env:
+      COVERAGE_FILE: /tmp/.coverage
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run tests on Python ${{ matrix.python }}
+        run: |
+          docker run --rm -v "$PWD:/src:ro" -w /src "${{ matrix.image }}" \
+            sh -c "pip install -q ${{ matrix.deps }} && \
+                   PYTHONPATH=/src python -m pytest -q tests ${{ matrix.extra }}"
+
+  quality:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Lint, type-check and packaging check
+        run: |
+          docker run --rm -v "$PWD:/src:ro" python:3.14-slim \
+            sh -c "pip install -q ruff mypy setuptools wheel && \
+                   cp -r /src /tmp/pkg && cd /tmp/pkg && \
+                   ruff check yandex_tracker_client tests && \
+                   mypy yandex_tracker_client && \
+                   python setup.py check && \
+                   pip install -q . && \
+                   python -c 'import yandex_tracker_client; print(yandex_tracker_client.TrackerClient)'"

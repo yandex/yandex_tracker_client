@@ -1,3 +1,68 @@
+yandex-tracker-client (3.0.0)
+
+  * Switch default API version to v3 (use api_version='v2' for the legacy API);
+    TrackerClient.myself now follows the configured API version
+  * Boards.create now addresses POST /liveBoards as documented
+  * Projects.update now uses PUT with the version query parameter; admin
+    catalogs (issue types, priorities, statuses, resolutions) pass version as
+    a query parameter on PATCH
+  * Fix EntityComments list/create endpoints (no trailing slash)
+  * Add Dashboards, DashboardWidgets and Widgets collections with search,
+    copy, permissions and widget management
+  * Add Gaps collection (create, search, delete)
+  * Add Reports collection (create, search)
+  * Add Applications collection
+  * Add create, list and update support for admin issue types, priorities,
+    statuses and resolutions
+  * Add Issues.suggest, Issues.link_list and issue.remote_links
+  * Add attachment preview download and read-by-name helpers
+  * Add Queues.find, restore, remove_tag, user/group permissions, mail
+    validation, autoaction and trigger logs, and mail_aliases/tags/fields
+    accessors
+  * Add Boards.get_all_paginate, Sprints.archive/start and Workflows.copy,
+    create_action, update_action
+  * Add Entity metrics support (metrics, add_metric, set_metrics,
+    clear_metrics)
+  * Add Components.user_permissions and group_permissions
+  * Add Users.get_relative and TrackerClient.clear_search_scroll
+  * Add language parameter to Connection to send the Accept-Language header
+  * Retry HTTP 429 by default and honour the Retry-After header
+  * Add Unauthorized (401), Locked (423) and TooManyRequests (429) exceptions
+  * Update README.rst with v3 usage and new API coverage
+  * Add tox py314 environment and GitHub Actions Docker test matrix for
+    Python 2.7, 3.5 and 3.14; keep Python 2.7/3.5 compatibility
+  * Fix test file mocks for modern requests/mock versions
+  * Fix URI matcher to anchor patterns so nested collection paths resolve to
+    their own classes instead of parent ones; add Unknown.url_slots and
+    EntityLink for defensive resolution
+  * Fix pickling of Resources with local fields (https://github.com/yandex/yandex_tracker_client/issues/19)
+    by passing a plain dict and _local_fields_map in Object.__reduce__
+  * Add one_page/page to Issues.find to avoid automatic iteration over all
+    result pages (https://github.com/yandex/yandex_tracker_client/issues/18)
+  * Fix BulkChange.wait redundant polling and add optional timeout
+  * Add .gitignore (https://github.com/yandex/yandex_tracker_client/pull/10)
+  * Document single-page search (https://github.com/yandex/yandex_tracker_client/issues/18),
+    worklog (https://github.com/yandex/yandex_tracker_client/issues/17),
+    sprints (https://github.com/yandex/yandex_tracker_client/issues/4),
+    perform_action (https://github.com/yandex/yandex_tracker_client/issues/25)
+    and local field keys (https://github.com/yandex/yandex_tracker_client/issues/20)
+    in README.rst
+  * Add ruff and mypy configuration and a CI quality job with packaging check
+    (python setup.py check / clean pip install) and 90% coverage threshold
+  * Add unit tests for Reference._dereference,
+    SeekablePaginatedList.get_page, encode_resource / UnencodableValue,
+    connection auth/headers/timeout/verify, 409 retries and explicit
+    api_version='v2'
+  * Narrow exception catching in Connection._try_request to
+    requests.RequestException, support HTTP-date in Retry-After and add a
+    default backoff on 5xx retries
+  * Add query_params to Collection._execute_request so query parameters do
+    not collide with URL slots (e.g. id cursor)
+  * Clean up py3 bytes formatting in Reference.__repr__ and disambiguate
+    short local-field keys from global custom fields
+
+  -- Bronislav <bulch@bulch.ru>  Fri, 25 Dec 2026 00:00:01 +0000
+
 yandex-tracker-client (2.10)
 
   * Support endpoint for updating access permissions of meta entities

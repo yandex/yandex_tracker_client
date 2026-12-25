@@ -1,7 +1,6 @@
 # coding: utf-8
 
 import random
-import string
 
 import pytest
 from common.url import api_url
