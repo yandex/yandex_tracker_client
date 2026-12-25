@@ -32,7 +32,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Run tests on Python ${{ matrix.python }}
         run: |
-          docker run --rm -v "$PWD:/src:ro" -w /src "${{ matrix.image }}" \
+          docker run --rm -v "$PWD:/src:ro" -w /src \
+            -e COVERAGE_FILE=/tmp/.coverage "${{ matrix.image }}" \
             sh -c "pip install -q ${{ matrix.deps }} && \
                    PYTHONPATH=/src python -m pytest -q tests ${{ matrix.extra }}"
 
