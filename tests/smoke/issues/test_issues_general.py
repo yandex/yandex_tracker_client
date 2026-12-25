@@ -35,7 +35,7 @@ def test_issue_not_found(net_mock, client):
         api_url('/issues/{}'.format('DUMMY-123')),
         status_code=404)
     with pytest.raises(exceptions.NotFound):
-        issue = client.issues['DUMMY-123']
+        client.issues['DUMMY-123']
 
     # No need in assert. Just: no exception - test passed.
 
@@ -87,7 +87,7 @@ def test_create_issue_with_conflict_not_found(net_mock, client, fake_issue):
     }
 
     with pytest.raises(exceptions.Conflict):
-        issue = client.issues.create(**test_request)
+        client.issues.create(**test_request)
 
 
 def test_update_issue(net_mock, client, fake_issue):

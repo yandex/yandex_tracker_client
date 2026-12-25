@@ -14,7 +14,7 @@ def test_entities_search_request(net_mock, client, fake_entities, request_params
     entity_type = fake_entities[0].entity_type
     net_mock.post(api_url('/entities/{entity_type}/_search'.format(entity_type=entity_type)), json=fake_entities.json)
 
-    entities = getattr(client, entity_type).find(**request_params)
+    getattr(client, entity_type).find(**request_params)
     real_request = net_mock.request_history[0].json()
     assert all([real_request[k] == request_params[k] for k in request_params])
 

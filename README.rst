@@ -2,7 +2,8 @@ yandex_tracker_client
 =====================
 
 **yandex_tracker_client** provides python interface to `Yandex Tracker
-v2 API <https://tech.yandex.com/connect/tracker/>`_.
+API <https://yandex.ru/support/tracker/ru/api/about-api.md>`_ (v3 by default;
+pass ``api_version='v2'`` to ``TrackerClient`` for the legacy version).
 
 Installation
 ------------
@@ -38,6 +39,26 @@ For Yandex Cloud organizations you need to use cloud_org_id instead of org_id pa
 .. code:: python
    from yandex_tracker_client import TrackerClient
    client = TrackerClient(iam_token=<token>, cloud_org_id=<org_id>)
+
+The client uses API v3 by default. Pass ``api_version='v2'`` to work with the
+previous API version:
+
+.. code:: python
+
+   client = TrackerClient(token=<token>, org_id=<org_id>, api_version='v2')
+
+Pass ``language='en'`` to set the ``Accept-Language`` header. Requests failing
+with HTTP 429 are retried automatically (honouring ``Retry-After``); 5xx errors
+are retried as well, and 409 conflicts are retried when a retry delay is set.
+
+In addition to issues and queues, the client exposes dashboards and widgets
+(``client.dashboards``, ``client.widgets``), employee absences
+(``client.gaps``), reports (``client.reports``), applications
+(``client.applications``), admin reference entities (``client.issue_types``,
+``client.priorities``, ``client.statuses``, ``client.resolutions``) and queue
+helpers such as ``queue.collection.mail_aliases``, ``queue.collection.tags``
+and ``queue.collection.fields``. Entity metrics are available via
+``entity.metrics`` / ``add_metric`` / ``set_metrics`` / ``clear_metrics``.
 
 
 **Getting issue:**
@@ -271,7 +292,7 @@ Advanced Usage
 
 Client allows to make arbitrary subqueries to entities, for example in
 order to archive version you have to make request
-``POST /v2/versions/<id>/_archive``
+``POST /v3/versions/<id>/_archive``
 
 In order to support such separate subqueries exists method
 perform_action, usage example:
@@ -286,6 +307,46 @@ body, in this case you should pass ``ignore_empty_body=True`` to this
 method.
 If endpoint require list in body use ``list_data`` param
 and just pass needed kwargs otherwise.
+
+``perform_action`` accepts any action name supported by the corresponding
+Tracker API resource (for versions, e.g. ``_release``, ``_archive``,
+``_unarchive``); the client does not maintain a hard-coded action list.
+
+**Single-page issue search:**
+
+By default ``client.issues.find()`` iterates over all result pages (up to the
+API's 10K item limit). To fetch just one page without extra requests, pass
+``one_page=True`` (see GitHub issue #18):
+
+.. code:: python
+
+   page = client.issues.find('Queue: MYQUEUE', page=1, per_page=10, one_page=True)
+   print([issue.key for issue in page])
+
+**Worklog:**
+
+.. code:: python
+
+   issue = client.issues['MYQUEUE-42']
+   entries = issue.worklog.get_all()
+   issue.worklog.create(duration='1h', comment='Implemented')
+   entries = client.worklog.search(created_by='me()')
+
+**Sprints:**
+
+.. code:: python
+
+   sprints = client.sprints.get_all()
+   board_sprints = client.boards['10'].sprints.get_all()
+   sprint.start()
+   sprint.archive()
+
+**Local field keys:**
+
+Local fields have API keys of the form ``<queueId>--<fieldName>``, where
+``<queueId>`` is the queue's local-field namespace (listed by
+``queue.collection.local_fields``). Use the full key from the API response;
+short-name resolution is unstable and emits a warning (GitHub issue #20).
 
 Examples
 --------
@@ -364,7 +425,18 @@ Examples
 Run tests
 ---------
 
-::
+Via tox (Python 2.7, 3.5 and 3.14)::
 
    ./run_tests.sh
+
+Or in a local virtual environment::
+
+   python -m venv venv
+   venv/bin/pip install pytest requests six requests-mock mock
+   venv/bin/python -m pytest tests
+
+Compatibility with Python 2.7, 3.5 and 3.14 is also checked in Docker using
+``python:2.7-slim``, ``python:3.5-slim`` and ``python:3.14-slim`` (see
+``.github/workflows/tests.yml``). CI additionally runs ``ruff``, ``mypy``,
+a packaging check and coverage (threshold 90%).
 

@@ -24,7 +24,9 @@ class Matcher(object):
             else:
                 pattern_parts.append(part)
 
-        pattern = re.compile('/'.join(pattern_parts))
+        # Anchor the pattern: without '$', a shorter pattern like
+        # /v3/fields/{id} also matches /v3/fields/categories/{id}.
+        pattern = re.compile('/'.join(pattern_parts) + '$')
         self._patterns.append((
             priority,
             pattern,

@@ -75,9 +75,16 @@ class Object(object):
                 if '--' in field:
                     local_field_key = field.split('--')[-1]
                     if local_field_key in value:
+                        # A global field with the same name exists in the payload.
                         local_field_key = 'local_{}'.format(local_field_key)
+                        alias = True
+                    else:
+                        # Only 'local*' short keys are resolved to local fields.
+                        # Other keys may be global custom fields (github #18/xfail).
+                        alias = local_field_key.startswith('local')
                     local_fields_to_add[local_field_key] = field_value
-                    self._local_fields_map[local_field_key] = field
+                    if alias:
+                        self._local_fields_map[local_field_key] = field
             value.update(local_fields_to_add)
             if isinstance(value, self._local_fields_map_type()):
                 return value
@@ -128,7 +135,12 @@ class Object(object):
         return to_simple(self._value)
 
     def __reduce__(self):
-        return (self.__class__, (self._connection, self._path, self._value))
+        # Pass a plain dict and the local-fields map: pickling FieldLoggingDict
+        # directly loses its _obj back-reference (github issue #19).
+        return (
+            self.__class__,
+            (self._connection, self._path, self.as_dict(), self._local_fields_map),
+        )
 
 
 class Resource(Object):
@@ -224,10 +236,17 @@ class Reference(Object):
         if isinstance(_id, int):
             _id = str(_id)
 
+        if six.PY2:
+            # On Py2, format() uses a byte string: encode unicode values, but
+            # leave already-encoded UTF-8 byte strings untouched.
+            if isinstance(_id, six.text_type):
+                _id = _id.encode('utf-8')
+            if isinstance(display, six.text_type):
+                display = display.encode('utf-8')
         return '<Reference to {collection}/{id} ({display})>'.format(
             collection=self._collection.__class__.__name__,
-            id=_id.encode('utf-8'),
-            display=display.encode('utf-8'),
+            id=_id,
+            display=display,
         )
 
     def __dir__(self):

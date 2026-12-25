@@ -14,7 +14,7 @@ from common.url import api_url
 def test_issues_search_request(net_mock, client, fake_issues, request_params):
     net_mock.post(api_url('/issues/_search'), json=fake_issues.json)
 
-    issues = client.issues.find(**request_params)
+    client.issues.find(**request_params)
     real_request = net_mock.request_history[0].json()
     assert all([real_request[k] == request_params[k] for k in request_params])
 

@@ -6,9 +6,10 @@ import random
 
 import pytest
 from six.moves import range
-from mock import mock_open, patch
+from mock import patch
 
 from common.url import api_url
+from common.utils.files import fake_file
 from yandex_tracker_client.exceptions import InvalidAttachmentName
 
 
@@ -79,7 +80,7 @@ def test_attachments_download_invalid_name(net_mock, open_mock,
     with pytest.raises(InvalidAttachmentName):
         getattr(attachment, method)('dummy_dir')
 
-    open_mock.assert_not_called()
+    assert not open_mock.called
 
 
 def test_attachment_upload(net_mock, mocked_fake_issue, fake_issue,
@@ -91,9 +92,8 @@ def test_attachment_upload(net_mock, mocked_fake_issue, fake_issue,
 
     net_mock.post(api_url('/issues/{}/attachments/'.format(fake_issue.key)))
 
-    m = mock_open(read_data=test_content)
-
-    with patch('yandex_tracker_client.collections.open', m, create=True), \
+    with patch('yandex_tracker_client.collections.open',
+               return_value=fake_file(test_content), create=True), \
             patch('requests.utils.os.path.basename',
                   return_value='dymmy-file.txt'):
         mocked_fake_issue.attachments.create('/dummy-file.txt')
